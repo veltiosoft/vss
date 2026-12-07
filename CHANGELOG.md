@@ -11,6 +11,8 @@
 
 ## main
 
+## v2026.12.0
+
 - [ADD] 通常ページとタグページのテンプレートに `page_url` と `canonical_url` を追加する
   - `base_url` に基づく正規 URL をテンプレートで出力できる。canonical タグの自動挿入や、既存の出力パスとリンクの変更は行わない。
 - [ADD] `build.markdown.heading_anchors` で Markdown の見出しに ID を付け、通常ページのテンプレートに目次用の見出し一覧を渡す
