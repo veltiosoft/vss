@@ -278,6 +278,8 @@ struct RenderContext<'a> {
     site_title: String,
     site_description: String,
     base_url: String,
+    page_url: String,
+    canonical_url: String,
     contents: String,
     title: String,
     description: String,
@@ -365,6 +367,8 @@ struct TagPageContext<'a> {
     site_title: String,
     site_description: String,
     base_url: String,
+    page_url: String,
+    canonical_url: String,
     tag_name: String,
     posts: Vec<&'a PostMetadata>,
     #[ramhorns(flatten)]
@@ -552,6 +556,23 @@ fn parse_frontmatter(content: &str) -> Result<(FrontMatter, String)> {
     };
 
     Ok((frontmatter, parsed.content))
+}
+
+fn resolve_canonical_url(base_url: &str, page_url: &str) -> String {
+    // 既存のビルドを壊さず、公開 URL として使えない base_url では canonical を提供しない。
+    let Some(mut base) = url::Url::parse(base_url).ok().filter(|base| {
+        matches!(base.scheme(), "http" | "https")
+            && base.host_str().is_some()
+            && base.username().is_empty()
+            && base.password().is_none()
+            && base.query().is_none()
+            && base.fragment().is_none()
+    }) else {
+        return String::new();
+    };
+    // 先頭に / を持つエンコード済みパスを、base_url の公開先パスに連結する。
+    base.set_path(&format!("{}{page_url}", base.path().trim_end_matches('/')));
+    base.into()
 }
 
 /// OGP 画像の URL を解決する。未指定時は空文字、base_url 未指定時はルート相対にする。
@@ -855,11 +876,14 @@ fn process_markdown_file(
         .unwrap_or_default();
 
     // レンダリングコンテキストを構築
+    let page_url = markdown_page_url(&html_path);
     let has_tags = !tags.is_empty();
     let context = RenderContext {
         site_title: config.site_title.clone(),
         site_description: config.site_description.clone(),
         base_url: config.base_url.clone(),
+        canonical_url: resolve_canonical_url(&config.base_url, &page_url),
+        page_url,
         contents: html_content,
         title: frontmatter.title.clone(),
         description: frontmatter.description.clone(),
@@ -908,7 +932,7 @@ fn post_metadata(frontmatter: FrontMatter, html_path: &Path) -> Option<PostMetad
         description: frontmatter.description,
         author: frontmatter.author,
         pub_datetime: frontmatter.pub_datetime,
-        url: encoded_site_path(&template_path_key(html_path)),
+        url: markdown_page_url(html_path),
         tags: frontmatter.tags,
     })
 }
@@ -945,10 +969,13 @@ fn generate_tag_pages(
 
     // 各タグのページを生成
     for (tag_name, posts) in tag_to_posts {
+        let page_url = tag_url(config, tag_name);
         let context = TagPageContext {
             site_title: config.site_title.clone(),
             site_description: config.site_description.clone(),
             base_url: config.base_url.clone(),
+            canonical_url: resolve_canonical_url(&config.base_url, &page_url),
+            page_url,
             tag_name: tag_name.to_string(),
             posts,
             partials,
@@ -1163,6 +1190,10 @@ fn collect_post_metadata(paths: &[PathBuf]) -> Result<Vec<PostMetadata>> {
     }
     posts.sort_by(|(a_date, a), (b_date, b)| b_date.cmp(a_date).then_with(|| a.url.cmp(&b.url)));
     Ok(posts.into_iter().map(|(_, post)| post).collect())
+}
+
+fn markdown_page_url(html_path: &Path) -> String {
+    encoded_site_path(&template_path_key(html_path))
 }
 
 fn tag_url(config: &Config, tag: &str) -> String {

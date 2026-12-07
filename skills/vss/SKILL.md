@@ -131,6 +131,27 @@ front matter は 64 KiB、タグは 1 ファイル 128 個、1 個 256 UTF-8 バ
 タグページのテンプレートは既定で `layouts/tags/default.html` です。
 タグページでは `tag_name` と `posts` を参照し、各投稿の `title`、`description`、`author`、`pub_datetime`、`url`、`tags` を使えます。
 
+### ページ自身の URL
+
+通常ページとタグページのテンプレートでは、`page_url` と `canonical_url` を参照できます。
+`page_url` はサイトルートを基準とするパーセントエンコード済みのパスです。
+通常ページは `/index.html` のように出力ファイル名を含み、タグページは `build.tags.url_pattern` に従います（既定では `/tags/news/` の形式）。
+記事一覧の `{{#posts}}` 内の `url` は、引き続き一覧の各記事を指します。
+
+`canonical_url` は `base_url` のパスを保持した絶対 URL です。
+たとえば `base_url = "https://example.com/blog"` なら、トップページは `https://example.com/blog/index.html` になります。
+`base_url` には認証情報、クエリ、フラグメントを含まない HTTP(S) の絶対 URL を指定します。
+`base_url` が未設定か、この条件を満たさない場合は `canonical_url` が空になります。
+
+正規 URL を出力するには、通常ページとタグページのレイアウトの `<head>` に同じコードを追加します。
+vss は canonical タグを自動で挿入しないため、404 ページなどではこのコードを省けます。
+
+```html
+{{#canonical_url}}
+<link rel="canonical" href="{{canonical_url}}">
+{{/canonical_url}}
+```
+
 ### 見出し ID と目次
 
 `[build.markdown]` の `heading_anchors = true` で、通常ページの Markdown 見出しに ID を付けます。

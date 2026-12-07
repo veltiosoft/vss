@@ -142,6 +142,40 @@ Existing tag pages retain tagged ordinary pages regardless of `is_post`, and use
 the same date ordering. Changes to article metadata update the rendered indexes
 when `vss serve` rebuilds the site.
 
+## Page URLs in templates
+
+Regular page and tag-page templates receive two top-level values:
+
+- `page_url` is the current page's path from the site root, without the path
+  prefix from `base_url`. Path segments are percent-encoded. Regular pages keep
+  their generated filenames: `index.md` uses `/index.html` and
+  `posts/hello/index.md` uses `/posts/hello/index.html`. Tag pages follow
+  `build.tags.url_pattern`, so a default tag URL is `/tags/news/`.
+- `canonical_url` is the absolute HTTP(S) URL for that page. For example,
+  both `base_url = "https://example.com/blog"` and
+  `base_url = "https://example.com/blog/"` give the homepage
+  `https://example.com/blog/index.html`. To generate this value, use an absolute
+  HTTP(S) `base_url` with no credentials, query, or fragment. If `base_url` is
+  missing or does not meet these requirements, `canonical_url` is empty and
+  `page_url` is still available.
+
+The `url` inside `{{#posts}}` still points to the listed article.
+Neither new value changes output paths or existing links.
+
+To emit a canonical link, add the same snippet inside `<head>` in
+`layouts/default.html` and `layouts/tags/default.html` (or your configured tag
+layout):
+
+```html
+{{#canonical_url}}
+<link rel="canonical" href="{{canonical_url}}">
+{{/canonical_url}}
+```
+
+Run `vss build` and check the generated `<head>` in both page types. vss does not
+insert this element automatically. For pages that should not emit it, such as
+a custom 404 page, leave the snippet out of their layout.
+
 ## Heading anchors and table of contents
 
 To make Markdown headings linkable, add the following to `vss.toml` (or add
