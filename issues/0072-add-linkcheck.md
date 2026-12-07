@@ -18,7 +18,7 @@ Markdown 本文だけでなく、テンプレートが作る目次や、Markdown
 `src/main.rs` の CLI には生成済み HTML のリンクを検査するコマンドがない。
 `src/subcommand_build.rs` の `create_dist_dir` は、ビルドのたびに出力ディレクトリを削除して作り直す。
 
-[見出し ID と目次の実装（#70）](0070-add-heading-anchors-and-toc.md) の検証では、`## fn-note` と `[^note]` が同じページにあると、見出しと脚注に同じ `id="fn-note"` が付いた。
+[見出し ID と目次の実装（#70）](closed/0070-add-heading-anchors-and-toc.md) の検証では、`## fn-note` と `[^note]` が同じページにあると、見出しと脚注に同じ `id="fn-note"` が付いた。
 Chrome で脚注番号をクリックすると、脚注ではなく先に現れる見出しへ移動した。
 このケースは `href` と一致する ID があるかだけを調べても検出できない。
 

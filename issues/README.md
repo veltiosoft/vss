@@ -47,7 +47,6 @@
 - [#67: 生 HTML を含む Markdown の安全な移行方法を整理する](0067-doc-safe-html-migration.md)
 - [#68: Markdown の探索範囲を明示的に限定する方法を検討する](0068-add-content-root.md)
 - [#69: 既存サイトからの移行と出力検証の手順を整備する](0069-doc-migration-validation.md)
-- [#70: Markdown の見出しに ID を付け、目次を生成できるようにする](0070-add-heading-anchors-and-toc.md)
 - [#71: ページ自身の URL をテンプレートへ渡せるようにする](0071-add-page-url-template-context.md)
 
 ## ローカル起票: 出力検証
@@ -56,6 +55,7 @@
 
 ## 解決済み
 
+- [#70: Markdown の見出しに ID を付け、目次を生成できるようにする](closed/0070-add-heading-anchors-and-toc.md)
 - [#63: front matter による下書きの公開除外を検討する](closed/0063-add-draft-exclusion.md)
 - [#64: 記事一覧とタグ一覧を生成する方法を検討する](closed/0064-add-post-index-and-tag-index.md)
 - [#11: fix (serve): ensure that fiels added later are also added to the monitaring target](closed/0011-bug-serve-watch-new-files.md)
