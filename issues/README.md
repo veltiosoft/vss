@@ -50,6 +50,10 @@
 - [#70: Markdown の見出しに ID を付け、目次を生成できるようにする](0070-add-heading-anchors-and-toc.md)
 - [#71: ページ自身の URL をテンプレートへ渡せるようにする](0071-add-page-url-template-context.md)
 
+## ローカル起票: 出力検証
+
+- [#72: 生成済み HTML のサイト内リンクを検証できるようにする](0072-add-linkcheck.md)
+
 ## 解決済み
 
 - [#63: front matter による下書きの公開除外を検討する](closed/0063-add-draft-exclusion.md)
