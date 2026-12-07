@@ -55,6 +55,7 @@ ignore_files = ["README.md"]
 
 [build.markdown]
 allow_dangerous_html = false
+heading_anchors = false
 
 [build.tags]
 enable = true
@@ -129,6 +130,25 @@ front matter は 64 KiB、タグは 1 ファイル 128 個、1 個 256 UTF-8 バ
 `tags` は `name` と `url` を持つリスト、`has_tags` は表示可能なタグの有無です。
 タグページのテンプレートは既定で `layouts/tags/default.html` です。
 タグページでは `tag_name` と `posts` を参照し、各投稿の `title`、`description`、`author`、`pub_datetime`、`url`、`tags` を使えます。
+
+### 見出し ID と目次
+
+`[build.markdown]` の `heading_anchors = true` で、通常ページの Markdown 見出しに ID を付けます。
+既定は `false` で、従来の HTML 出力は変わりません。
+`## 生活` が 2 件あるページでは `#生活` と `#生活-1` で各見出しに移動できます。
+生 HTML の見出し、コードブロック、Markdown 部品は対象外です。
+生 HTML の許可設定は独立しています。
+
+目次を表示するレイアウトでは、`has_headings` と `headings` を使います。
+各項目には `level`（1–6）、`text`（装飾を除いた表示名）、`id`（出力した見出し ID）が含まれます。
+
+```html
+{{#has_headings}}
+<nav aria-label="目次">
+  <ol>{{#headings}}<li><a href="#{{id}}">{{text}}</a></li>{{/headings}}</ol>
+</nav>
+{{/has_headings}}
+```
 
 ### 記事一覧とタグ一覧
 

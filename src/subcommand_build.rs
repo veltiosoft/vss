@@ -41,6 +41,8 @@ const URL_SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'.')
     .remove(b'~');
 
+mod headings;
+
 #[cfg(test)]
 mod tests;
 
@@ -77,6 +79,8 @@ struct BuildConfig {
 struct MarkdownConfig {
     #[serde(default)]
     allow_dangerous_html: bool,
+    #[serde(default)]
+    heading_anchors: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -284,6 +288,8 @@ struct RenderContext<'a> {
     og_image_url: String,
     has_tags: bool,
     tags: Vec<Tag>,
+    has_headings: bool,
+    headings: Vec<headings::Heading>,
     #[ramhorns(flatten)]
     index: &'a PostIndex<'a>,
     // ramhorns はドットを含む名前をそのまま参照するため、partials.* を展開する。
@@ -813,11 +819,16 @@ fn process_markdown_file(
         return Ok(());
     }
 
-    // Markdown を HTML に変換
-    let html_content = markdown_to_html(
-        &markdown_content,
-        config.build.markdown.allow_dangerous_html,
-    )?;
+    let markdown = &config.build.markdown;
+    let (html_content, headings) = if markdown.heading_anchors {
+        headings::render(&markdown_content, markdown.allow_dangerous_html)
+            .with_context(|| format!("Failed to render headings in {}", md_path.display()))?
+    } else {
+        (
+            markdown_to_html(&markdown_content, markdown.allow_dangerous_html)?,
+            Vec::new(),
+        )
+    };
 
     // 出力パスを決定（.md → .html）
     let html_path = md_path.with_extension("html");
@@ -860,6 +871,8 @@ fn process_markdown_file(
             .with_context(|| format!("Invalid og_image in {}", md_path.display()))?,
         has_tags,
         tags,
+        has_headings: !headings.is_empty(),
+        headings,
         index,
         partials,
     };

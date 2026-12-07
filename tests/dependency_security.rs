@@ -9,6 +9,8 @@ fn locked_update_and_server_dependencies_include_security_fixes() {
         ("time", "0.3.47", false),
         ("quick-xml", "0.41.0", false),
         ("anyhow", "1.0.103", true),
+        ("curve25519-dalek", "5.1.0", false),
+        ("serde_json", "1.0.157", true),
         ("bytes", "1.11.1", true),
         ("tokio", "1.53.3", true),
     ] {

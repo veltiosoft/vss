@@ -142,6 +142,57 @@ Existing tag pages retain tagged ordinary pages regardless of `is_post`, and use
 the same date ordering. Changes to article metadata update the rendered indexes
 when `vss serve` rebuilds the site.
 
+## Heading anchors and table of contents
+
+To make Markdown headings linkable, add the following to `vss.toml` (or add
+the key to your existing `[build.markdown]` table):
+
+```toml
+[build.markdown]
+heading_anchors = true
+```
+
+The default is `false`, which leaves the generated HTML unchanged. When
+enabled, regular pages get IDs on their Markdown headings even if the layout
+does not display a table of contents. Raw HTML, code blocks, and Markdown
+partials do not contribute entries. The setting does not enable raw HTML.
+
+Regular page templates receive `headings` in rendered order. Each entry
+contains `level` (1–6), `text` (plain text with inline Markdown formatting
+removed), and `id` (the exact value written to the heading). Use
+`has_headings` to omit the navigation when the list is empty:
+
+```html
+{{#has_headings}}
+<nav aria-label="Table of contents">
+  <ol>
+    {{#headings}}
+    <li data-level="{{level}}"><a href="#{{id}}">{{text}}</a></li>
+    {{/headings}}
+  </ol>
+</nav>
+{{/has_headings}}
+<main>{{{contents}}}</main>
+```
+
+IDs follow GitHub-style slug rules: uppercase letters are lowercased, spaces
+become hyphens, and most punctuation is dropped. Japanese text is kept.
+If a heading ID would collide with another heading, a footnote, or a footnote
+reference, it gains `-1`, `-2`, and so on until the ID is free. If the slug is
+empty, the base ID is `section`; if the plain-text label is empty, the ID is
+used as the label. Avoid using the same IDs in hand-written HTML and layouts.
+If you are migrating a site, verify the published fragments before replacing
+the old pages.
+
+For example, two `## 生活` headings produce `id="生活"` and `id="生活-1"`.
+Run `vss build` or `vss serve` and open the page with `#生活-1` appended to its
+URL, or follow the second entry in the table of contents. Both links target the
+same heading. The opt-in renderer also supports GFM, but whitespace and
+footnote markup may differ from the default renderer. For example, a footnote
+previously linked as `#user-content-fn-note` becomes `#fn-note`. References and
+return links within the page use the new IDs; external links to the old IDs
+must be updated if you enable the setting.
+
 ## Portable tag names
 
 Tags with filenames that are unsafe on Windows are excluded from rendered tag
