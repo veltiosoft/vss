@@ -9,7 +9,8 @@
 - 各ファイルに、状態、優先度、元の GitHub URL、ラベル、担当者、日時を記録する。
 - GitHub の本文、起票時の内容、コメントを保存し、今回移行した issue 同士の参照は相対リンクにする。
 - GitHub の状態と更新日時は取得時の記録であり、このディレクトリとは自動同期しない。
-- 未解決の issue を対応済みにしたら、解決方法を記録し、ファイルを `closed/` へ移す。
+- 未解決の issue を対応済みにしたら、解決方法と検証結果を記録し、ファイルを `closed/` へ移す。
+- 移動した issue をこの一覧の「解決済み」に移し、移動でリンク切れになる相対リンクを更新する。
 - GitHub 側の未解決 issue は今回のファイル作成ではクローズしていない。
 
 ## P1: 実装済み、クローズ前の確認
@@ -47,7 +48,6 @@
 - [#67: 生 HTML を含む Markdown の安全な移行方法を整理する](0067-doc-safe-html-migration.md)
 - [#68: Markdown の探索範囲を明示的に限定する方法を検討する](0068-add-content-root.md)
 - [#69: 既存サイトからの移行と出力検証の手順を整備する](0069-doc-migration-validation.md)
-- [#71: ページ自身の URL をテンプレートへ渡せるようにする](0071-add-page-url-template-context.md)
 
 ## ローカル起票: 出力検証
 
@@ -55,6 +55,7 @@
 
 ## 解決済み
 
+- [#71: ページ自身の URL をテンプレートへ渡せるようにする](closed/0071-add-page-url-template-context.md)
 - [#70: Markdown の見出しに ID を付け、目次を生成できるようにする](closed/0070-add-heading-anchors-and-toc.md)
 - [#63: front matter による下書きの公開除外を検討する](closed/0063-add-draft-exclusion.md)
 - [#64: 記事一覧とタグ一覧を生成する方法を検討する](closed/0064-add-post-index-and-tag-index.md)
