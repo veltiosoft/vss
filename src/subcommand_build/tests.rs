@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 static CWD: Mutex<()> = Mutex::new(());
 
+mod headings;
 mod publication;
 
 #[test]

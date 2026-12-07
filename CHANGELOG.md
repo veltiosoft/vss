@@ -11,6 +11,10 @@
 
 ## main
 
+- [ADD] `build.markdown.heading_anchors` で Markdown の見出しに ID を付け、通常ページのテンプレートに目次用の見出し一覧を渡す
+  - 既定では従来の HTML 出力を維持する。有効化すると、目次を表示しないページでも `#生活` のようなフラグメントで見出しにリンクできる。
+  - 有効化したページでは、既存の脚注への外部リンクに使っていた ID が変わる場合がある。
+
 ## v2026.11.3
 
 - [UPDATE] `futures-util`、`hyper`、`ramhorns` を更新し、メンテナンスが終了した `pin-utils` と `proc-macro-error` への依存を解消する
