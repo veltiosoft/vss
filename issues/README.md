@@ -48,6 +48,8 @@
 - [#67: 生 HTML を含む Markdown の安全な移行方法を整理する](0067-doc-safe-html-migration.md)
 - [#68: Markdown の探索範囲を明示的に限定する方法を検討する](0068-add-content-root.md)
 - [#69: 既存サイトからの移行と出力検証の手順を整備する](0069-doc-migration-validation.md)
+- [#73: Markdown の表を横スクロールできる領域で囲めるようにする](0073-add-scrollable-markdown-tables.md)
+- [#74: 共通ナビゲーションで現在のページを判定できるようにする](0074-add-current-navigation-context.md)
 
 ## ローカル起票: 出力検証
 
