@@ -42,12 +42,8 @@
 
 ## ローカル起票: 既存サイトからの移行
 
-- [#62: 既存サイトのパーマリンクを維持できる出力方式を検討する](0062-add-pretty-urls.md)
-- [#65: 公開記事から Atom フィードを生成する方法を検討する](0065-add-atom-feed.md)
 - [#66: JavaScript アプリを含むサイトの移行方法を整理する](0066-doc-javascript-asset-migration.md)
 - [#67: 生 HTML を含む Markdown の安全な移行方法を整理する](0067-doc-safe-html-migration.md)
-- [#68: Markdown の探索範囲を明示的に限定する方法を検討する](0068-add-content-root.md)
-- [#69: 既存サイトからの移行と出力検証の手順を整備する](0069-doc-migration-validation.md)
 - [#73: Markdown の表を横スクロールできる領域で囲めるようにする](0073-add-scrollable-markdown-tables.md)
 - [#74: 共通ナビゲーションで現在のページを判定できるようにする](0074-add-current-navigation-context.md)
 
@@ -57,8 +53,17 @@
 
 ## 解決済み
 
+- [#79: 本文中のローカル画像から縮小画像を生成する](closed/0079-add-image-previews.md)
+- [#78: 公開 URL からサイトマップを生成する](closed/0078-add-sitemap.md)
+- [#77: 見出しの予約 ID と件数に応じた目次を追加する](closed/0077-add-conditional-toc.md)
+- [#76: ページ情報と新着記事をテンプレートに渡す](closed/0076-add-page-context.md)
+- [#75: 共通の HTML をページとタグのレイアウトで共有する](closed/0075-add-html-shell.md)
 - [#71: ページ自身の URL をテンプレートへ渡せるようにする](closed/0071-add-page-url-template-context.md)
 - [#70: Markdown の見出しに ID を付け、目次を生成できるようにする](closed/0070-add-heading-anchors-and-toc.md)
+- [#69: 既存サイトからの移行と出力検証の手順を整備する](closed/0069-doc-migration-validation.md)
+- [#68: Markdown の探索範囲を明示的に限定する方法を検討する](closed/0068-add-content-root.md)
+- [#65: 公開記事から Atom フィードを生成する方法を検討する](closed/0065-add-atom-feed.md)
+- [#62: 既存サイトのパーマリンクを維持できる出力方式を検討する](closed/0062-add-pretty-urls.md)
 - [#63: front matter による下書きの公開除外を検討する](closed/0063-add-draft-exclusion.md)
 - [#64: 記事一覧とタグ一覧を生成する方法を検討する](closed/0064-add-post-index-and-tag-index.md)
 - [#11: fix (serve): ensure that fiels added later are also added to the monitaring target](closed/0011-bug-serve-watch-new-files.md)

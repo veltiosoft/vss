@@ -13,7 +13,9 @@ struct Job {
 }
 #[derive(Deserialize)]
 struct Step {
+    #[cfg(unix)]
     name: Option<String>,
+    #[cfg(unix)]
     run: Option<String>,
     uses: Option<String>,
 }
@@ -23,11 +25,18 @@ fn workflow() -> Workflow {
 }
 
 #[test]
-fn ramhorns_source_notices_match_release_lockfile() {
+fn mpl_source_notices_match_release_lockfile() {
     let notices = include_str!("../THIRD_PARTY_NOTICES.md");
     let lock: toml::Value = toml::from_str(include_str!("../Cargo.lock")).unwrap();
     let packages = lock["package"].as_array().unwrap();
-    for name in ["ramhorns", "ramhorns-derive"] {
+    for name in [
+        "ramhorns",
+        "ramhorns-derive",
+        "cssparser",
+        "cssparser-macros",
+        "dtoa-short",
+        "selectors",
+    ] {
         let mut matches = packages
             .iter()
             .filter(|package| package["name"].as_str() == Some(name))

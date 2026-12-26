@@ -52,6 +52,11 @@ impl Headings {
         Ok(headings)
     }
 
+    fn reserve_ids(&mut self, ids: &[String]) {
+        self.last_suffix
+            .extend(ids.iter().cloned().map(|id| (id, 0)));
+    }
+
     fn id_for(&mut self, text: &str) -> String {
         let mut base = github_slugger::slug(text);
         if base.is_empty() {
@@ -71,9 +76,74 @@ impl Headings {
     }
 }
 
+/// レイアウト用の目次は全見出しとは独立に絞り込む。本文と同じ ID を参照する。
+pub(super) fn table_of_contents(entries: &[Heading], minimum: usize) -> Vec<&Heading> {
+    if minimum == 0 {
+        return Vec::new();
+    }
+    let mut toc: Vec<_> = entries.iter().filter(|entry| entry.level == 2).collect();
+    if toc.len() < minimum {
+        toc.clear();
+    }
+    toc
+}
+
+/// heading_anchors は v2026.12.0 と同じ Markdown 構文木を使う。
+/// 既存ブログの heading_ids ではリストや脚注の出力を変えずに ID を補う。
 pub(super) fn render(
     markdown: &str,
+    config: &super::MarkdownConfig,
+) -> anyhow::Result<(String, Vec<Heading>)> {
+    if config.heading_anchors {
+        return Ok(render_anchors(
+            markdown,
+            config.allow_dangerous_html,
+            &config.reserved_ids,
+        )?);
+    }
+
+    let source = super::markdown_to_html(markdown, config.allow_dangerous_html)?;
+    if !config.heading_ids && config.toc_min_headings == 0 {
+        return Ok((source, Vec::new()));
+    }
+
+    let document = dom_query::Document::fragment(source);
+    let mut headings = Headings::default();
+    headings.reserve_ids(&config.reserved_ids);
+    for node in document.select("[id]").nodes() {
+        if let Some(id) = node.attr("id") {
+            headings.last_suffix.insert(id.to_string(), 0);
+        }
+    }
+    for node in document.select("h2,h3,h4,h5,h6").nodes() {
+        let level = match node.node_name().as_deref() {
+            Some("h2") => 2,
+            Some("h3") => 3,
+            Some("h4") => 4,
+            Some("h5") => 5,
+            Some("h6") => 6,
+            _ => continue,
+        };
+        let text = node.text().to_string();
+        let id = if let Some(id) = node.attr("id").filter(|id| !id.is_empty()) {
+            id.to_string()
+        } else {
+            let id = headings.id_for(&text);
+            node.set_attr("id", &id);
+            id
+        };
+        headings.entries.push(Heading { level, text, id });
+    }
+    Ok((
+        document.html_root().inner_html().to_string(),
+        headings.entries,
+    ))
+}
+
+fn render_anchors(
+    markdown: &str,
     allow_dangerous_html: bool,
+    reserved_ids: &[String],
 ) -> Result<(String, Vec<Heading>), fmt::Error> {
     let mut options = Options::default();
     options.extension.autolink = true;
@@ -108,7 +178,8 @@ pub(super) fn render(
             }
         }
     }
-    let reserved = Headings::with_footnote_ids(ast, &options)?;
+    let mut reserved = Headings::with_footnote_ids(ast, &options)?;
+    reserved.reserve_ids(reserved_ids);
     let mut html = String::new();
     let headings = html::format_document_with_formatter(
         ast,

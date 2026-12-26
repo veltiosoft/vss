@@ -68,7 +68,7 @@ url_pattern = "/tags/{tag}/"
 `dist` はシンボリックリンクを経由できず、`partials/` や `.git/`、設定ファイルとも重ねられません。
 公開前に `base_url` を HTTP(S) の公開先 URL に設定してください。
 
-Markdown はサイトルートから再帰的に探索され、`posts/hello.md` は `dist/posts/hello.html` になります。
+既定では Markdown はサイトルートから再帰的に探索され、`posts/hello.md` は `dist/posts/hello.html` になります。
 `build.ignore_files` はパスに含まれる文字列で除外します。glob パターンではありません。
 `.` 始まりのディレクトリ内の Markdown は探索しませんが、`.draft.md` のようなファイル名だけでは除外されません。
 公開したくない Markdown は `draft: true` を指定するか、サイト外、隠しディレクトリ、除外設定を使ってください。
@@ -101,7 +101,9 @@ tags:
 
 front matter は省略できます。
 キーは `snake_case` を使います。
-`draft` と `is_post` は省略時に `false` で、引用符のない真偽値を指定します。
+`draft` と `is_post` には引用符のない真偽値を指定します。
+`draft` は省略時に `false` です。
+`is_post` の既定値は `build.posts.directory` の設定に従い、未設定なら `false` です。
 文字列、数値、`null` はビルドエラーです。
 `draft: true` は個別ページ、記事一覧、タグ一覧、タグページの投稿から除外し、Markdown 部品にも適用します。
 `serve` 中に公開から下書きに変えると以前の生成物と一覧を更新します。
@@ -144,7 +146,7 @@ front matter は 64 KiB、タグは 1 ファイル 128 個、1 個 256 UTF-8 バ
 `base_url` が未設定か、この条件を満たさない場合は `canonical_url` が空になります。
 
 正規 URL を出力するには、通常ページとタグページのレイアウトの `<head>` に同じコードを追加します。
-vss は canonical タグを自動で挿入しないため、404 ページなどではこのコードを省けます。
+vss は canonical タグを自動で挿入しません。`/404.html` でも `canonical_url` は使えます。共通レイアウトでこのページだけタグを省くには、次のコードを `{{^is_404}}` と `{{/is_404}}` で囲みます。
 
 ```html
 {{#canonical_url}}
@@ -175,12 +177,14 @@ vss は canonical タグを自動で挿入しないため、404 ページなど�
 
 通常ページでは `posts` と `all_tags` を参照できます。
 `posts` は `is_post: true` の公開ページで、タグなし記事も含みます。
-固定ページや一覧ページは `is_post` を省略してください。
+記事ディレクトリ内の固定ページには `is_post: false` を指定してください。
 各記事の値は `title`、`description`、`author`、`pub_datetime`、`url`、`tags`（タグ名の文字列リスト）です。
 `url` はサイトルートからのパーセントエンコード済みパスです。
 `pub_datetime` の降順で、RFC 3339 の日時と `YYYY-MM-DD`（UTC 午前 0 時）を比較します。
 日付欠落や不正な形式は末尾、同日時は URL 昇順です。
-移行元の `date` は自動変換しないため、`pub_datetime` へ移してください。
+`build.posts.directory = "posts"` を指定すると、`posts/index.md` を除く配下の原稿が既定で記事になります。
+この設定では記事の `pub_datetime` が空のときに `date` を使います。
+`build.posts.author` は既定の著者、`build.posts.recent` は `recent_posts` の件数です。
 
 `all_tags` は一覧対象の記事だけを集計した `name`、`url`、`count` のリストで、タグ名昇順です。
 同一記事の重複タグは 1 件と数え、安全でないタグ名は除外します。
@@ -197,7 +201,7 @@ vss は canonical タグを自動で挿入しないため、404 ページなど�
 <ul>{{#all_tags}}<li><a href="{{url}}">{{name}}</a>（{{count}} 件）</li>{{/all_tags}}</ul>
 ```
 
-一覧データの変更時はすべての通常ページを再描画し、本文だけの変更時は変更した記事を更新します。
+一覧データの変更時はすべての通常ページを再描画します。
 タグの URL パターンが一覧ページの出力先と重ならないようにしてください。
 
 再利用する Markdown はサイトルートの `partials/` に置きます。
@@ -207,6 +211,20 @@ ramhorns の `{{>file}}` による HTML テンプレートの include は未対�
 
 `allow_dangerous_html` は既定の `false` を維持してください。
 信頼できない Markdown に対して有効化しないでください。
+
+## 既存サイトからの移行
+
+- `build.content_roots = ["src/content", "pages"]` で原稿の探索範囲を限定します。各ディレクトリからの相対パスが出力先の基準です。
+- `static = { directory = "public", exclude = ["models"] }` で静的ファイルのコピー対象から `public/models/` を外します。
+- `build.pretty_urls = true` は `posts/hello.md` を `posts/hello/index.html` に出力します。`index.md` とルートの `404.md` はそのまま拡張子が変わります。
+- `build.shell = "shell.html"` を使う場合、共通 HTML の `{{{body}}}` に各レイアウトが入ります。`page_url` と `canonical_url` は通常ページとタグページの両方で使えます。
+- 既定の Markdown 変換を維持するには `build.markdown.heading_ids = true` でレベル 2〜6 の見出しに ID を補います。`heading_anchors = true` を併用した場合はそちらが優先されます。`reserved_ids` でレイアウトの ID を予約できます。
+- `build.markdown.toc_min_headings = 3` で見出し ID を付け、レベル 2 の見出しが 3 個以上ある場合に `has_toc` と `toc` の各要素の `id`、`text` を使えます。全見出しの一覧 `headings` は件数にかかわらず利用できます。
+- `build.feed.enable`、`build.feed.by_tag`、`build.sitemap` は個別に設定します。フィードには公開記事の日付と `build.posts.author` が必要です。フィードとサイトマップにも `base_url` の公開先パスが反映されます。認証情報、クエリ、フラグメントを含まない HTTP(S) の絶対 URL を指定します。
+- `build.images.enable = true` でサイトルートから参照する JPEG と PNG のプレビューを生成します。
+
+移行前の出力をサイト外に保存し、ビルド成功後に URL、内部リンク、画像、記事一覧、フィード、サイトマップを比較します。
+`vss serve` で記事を下書きに戻したときに、公開ページと一覧の項目が消えることも確認します。
 
 ## この SKILL の配置
 

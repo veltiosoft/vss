@@ -42,6 +42,13 @@ const URL_SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 mod headings;
+mod html;
+mod images;
+mod output;
+mod site;
+mod xml;
+
+use site::{FeedConfig, PostsConfig, StaticSource, TextField, read_page};
 
 #[cfg(test)]
 mod tests;
@@ -57,8 +64,8 @@ pub(crate) struct Config {
     base_url: String,
     #[serde(default = "default_dist")]
     pub(crate) dist: String,
-    #[serde(default = "default_static")]
-    pub(crate) r#static: String,
+    #[serde(default)]
+    r#static: StaticSource,
     #[serde(default = "default_layouts")]
     pub(crate) layouts: String,
     #[serde(default)]
@@ -69,6 +76,24 @@ pub(crate) struct Config {
 struct BuildConfig {
     #[serde(default)]
     ignore_files: Vec<String>,
+    #[serde(default)]
+    content_roots: Option<Vec<String>>,
+    #[serde(default)]
+    pretty_urls: bool,
+    #[serde(default)]
+    protect_dist: bool,
+    #[serde(default)]
+    shell: Option<String>,
+    #[serde(default)]
+    posts: PostsConfig,
+    #[serde(default)]
+    sitemap: bool,
+    #[serde(default)]
+    feed: FeedConfig,
+    #[serde(default)]
+    html: html::HtmlConfig,
+    #[serde(default)]
+    images: images::ImageConfig,
     #[serde(default)]
     markdown: MarkdownConfig,
     #[serde(default)]
@@ -81,6 +106,12 @@ struct MarkdownConfig {
     allow_dangerous_html: bool,
     #[serde(default)]
     heading_anchors: bool,
+    #[serde(default)]
+    heading_ids: bool,
+    #[serde(default)]
+    reserved_ids: Vec<String>,
+    #[serde(default)]
+    toc_min_headings: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,10 +152,6 @@ fn default_site_title() -> String {
 
 fn default_dist() -> String {
     "dist".to_string()
-}
-
-fn default_static() -> String {
-    "static".to_string()
 }
 
 fn default_layouts() -> String {
@@ -183,8 +210,14 @@ fn is_safe_tag_name(tag: &str) -> bool {
 struct FrontMatter {
     #[serde(default, deserialize_with = "deserialize_boolean")]
     draft: bool,
-    #[serde(default, deserialize_with = "deserialize_boolean")]
-    is_post: bool,
+    #[serde(default, deserialize_with = "deserialize_post_flag")]
+    is_post: Option<bool>,
+    #[serde(default)]
+    date: TextField,
+    #[serde(skip)]
+    local_time: Option<time::Time>,
+    #[serde(default)]
+    subtitle: TextField,
     #[serde(default)]
     title: String,
     #[serde(default)]
@@ -199,6 +232,12 @@ struct FrontMatter {
     og_image: String,
     #[serde(default, deserialize_with = "deserialize_tags")]
     tags: Option<Vec<String>>,
+}
+
+fn deserialize_post_flag<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    deserialize_boolean(deserializer).map(Some)
 }
 
 // YAML の文字列から bool への暗黙変換を避け、誤記を公開扱いにしない。
@@ -282,6 +321,11 @@ struct RenderContext<'a> {
     canonical_url: String,
     contents: String,
     title: String,
+    subtitle: &'a str,
+    is_404: bool,
+    is_post: bool,
+    has_toc: bool,
+    toc: Vec<&'a headings::Heading>,
     description: String,
     author: String,
     pub_datetime: String,
@@ -291,7 +335,7 @@ struct RenderContext<'a> {
     has_tags: bool,
     tags: Vec<Tag>,
     has_headings: bool,
-    headings: Vec<headings::Heading>,
+    headings: &'a [headings::Heading],
     #[ramhorns(flatten)]
     index: &'a PostIndex<'a>,
     // ramhorns はドットを含む名前をそのまま参照するため、partials.* を展開する。
@@ -309,6 +353,8 @@ struct Tag {
 /// 公開ページのメタデータ。記事一覧は is_post で明示的に選別する。
 #[derive(Content, Debug, PartialEq, Eq)]
 struct PostMetadata {
+    #[ramhorns(skip)]
+    local_time: Option<time::Time>,
     is_post: bool,
     title: String,
     description: String,
@@ -322,6 +368,7 @@ struct PostMetadata {
 #[derive(Content)]
 struct PostIndex<'a> {
     posts: Vec<&'a PostMetadata>,
+    recent_posts: Vec<&'a PostMetadata>,
     all_tags: Vec<TagSummary>,
 }
 
@@ -357,7 +404,16 @@ impl<'a> PostIndex<'a> {
             })
             .collect();
         all_tags.sort_by(|a, b| a.name.cmp(&b.name));
-        Self { posts, all_tags }
+        let recent_posts = posts
+            .iter()
+            .copied()
+            .take(config.build.posts.recent)
+            .collect();
+        Self {
+            posts,
+            all_tags,
+            recent_posts,
+        }
     }
 }
 
@@ -367,6 +423,7 @@ struct TagPageContext<'a> {
     site_title: String,
     site_description: String,
     base_url: String,
+    title: String,
     page_url: String,
     canonical_url: String,
     tag_name: String,
@@ -392,7 +449,10 @@ pub(crate) fn load_config(path: &Path) -> Result<Config> {
         "Tag URL pattern must be a path inside the site"
     );
     let root = std::env::current_dir().context("Failed to get current directory")?;
-    for (setting, value) in [("static", &config.r#static), ("layouts", &config.layouts)] {
+    for (setting, value) in [
+        ("static", config.static_dir()),
+        ("layouts", &config.layouts),
+    ] {
         let directory = site_directory(&root, value, setting)?;
         anyhow::ensure!(
             !has_private_source_component(&root, &directory)?,
@@ -400,6 +460,7 @@ pub(crate) fn load_config(path: &Path) -> Result<Config> {
         );
     }
     validate_dist(&config, path)?;
+    config.validate_sources(&root)?;
     Ok(config)
 }
 
@@ -498,7 +559,7 @@ fn paths_overlap(left: &Path, right: &Path) -> Result<bool> {
 fn validate_dist(config: &Config, config_path: &Path) -> Result<()> {
     let root = std::env::current_dir().context("Failed to get current directory")?;
     let dist = site_directory(&root, &config.dist, "dist")?;
-    for input in [&config.r#static, &config.layouts, PARTIALS_DIR, ".git"] {
+    for input in [config.static_dir(), &config.layouts, PARTIALS_DIR, ".git"] {
         let input = absolute_path(&root, Path::new(input));
         anyhow::ensure!(
             !paths_overlap(&dist, &input)?,
@@ -664,13 +725,29 @@ fn load_markdown_partials(paths: &[PathBuf], config: &Config) -> Result<HashMap<
 }
 
 /// テンプレートを読み込んでキャッシュする
-fn load_templates(layouts_dir: &str) -> Result<HashMap<String, ramhorns::Template<'static>>> {
+fn load_templates(
+    layouts_dir: &str,
+    shell: Option<&str>,
+) -> Result<HashMap<String, ramhorns::Template<'static>>> {
     let mut templates = HashMap::new();
+    let shell = shell
+        .map(|path| read_source_file(Path::new(path)))
+        .transpose()?;
+    if let Some(shell) = &shell {
+        anyhow::ensure!(
+            shell.matches("{{{body}}}").count() == 1,
+            "build.shell requires exactly one {{{{{{body}}}}}} placeholder"
+        );
+    }
     let root = std::env::current_dir().context("Failed to get current directory")?;
     let layouts_path = absolute_path(&root, Path::new(layouts_dir));
     for path in source_files(&layouts_path, Some("html"), &[], false)? {
         let template_content = read_source_file(&path)
             .with_context(|| format!("Failed to read template: {}", path.display()))?;
+        let template_content = match &shell {
+            Some(shell) => shell.replace("{{{body}}}", template_content.trim_end()),
+            None => template_content,
+        };
         let template = ramhorns::Template::new(template_content)
             .with_context(|| format!("Failed to parse template: {}", path.display()))?;
 
@@ -734,37 +811,12 @@ fn create_dist_dir(dist_path: &str) -> Result<()> {
 }
 
 /// 静的ファイルを再帰的にコピーする
-fn copy_static_files(static_dir: &str, dist_dir: &str) -> Result<()> {
-    let root = std::env::current_dir().context("Failed to get current directory")?;
-    let static_path = absolute_path(&root, Path::new(static_dir));
-    if !static_path.exists() {
-        // static ディレクトリがなければスキップ
-        return Ok(());
+fn copy_static_files(config: &Config) -> Result<()> {
+    let source = Path::new(config.static_dir());
+    for path in static_source_files(source, config)? {
+        let target = Path::new(&config.dist).join(path.strip_prefix(source)?);
+        copy_static_file(&path, &target)?;
     }
-
-    for src_path in static_source_files(&static_path)? {
-        // static/ からの相対パスを取得
-        if let Ok(rel_path) = src_path.strip_prefix(&static_path) {
-            let dest_path = Path::new(dist_dir).join(rel_path);
-
-            // 親ディレクトリを作成
-            if let Some(parent) = dest_path.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("Failed to create directory: {}", parent.display()))?;
-            }
-
-            // ファイルをコピー
-            ensure_source_path(&src_path)?;
-            fs::copy(&src_path, &dest_path).with_context(|| {
-                format!(
-                    "Failed to copy file from {} to {}",
-                    src_path.display(),
-                    dest_path.display()
-                )
-            })?;
-        }
-    }
-
     Ok(())
 }
 
@@ -793,67 +845,56 @@ pub fn run(mut args: noargs::RawArgs) -> noargs::Result<()> {
 
 /// 実際のビルド処理
 pub fn run_build(config_path: &Path) -> Result<()> {
-    // 1. 設定ファイルを読み込む
-    let config = load_config(config_path)?;
+    let mut config = load_config(config_path)?;
+    let (partials, paths) = find_markdown_sources(&config)?;
+    let publication = Publication::read(&paths, &config)?;
+    output::build(
+        &mut config,
+        &mut images::PreviewCache::default(),
+        &partials,
+        &publication,
+    )
+}
 
-    // 2. dist ディレクトリを作成
+fn render_site(
+    config: &Config,
+    previews: &mut images::PreviewCache,
+    partial_files: &[PathBuf],
+    publication: &Publication,
+) -> Result<()> {
     create_dist_dir(&config.dist)?;
+    copy_static_files(config)?;
+    let partials = load_markdown_partials(partial_files, config)?;
+    let templates = load_templates(&config.layouts, config.build.shell.as_deref())?;
 
-    // 3. 静的ファイルをコピー
-    copy_static_files(&config.r#static, &config.dist)?;
-
-    let (partial_files, md_files) = find_markdown_sources(&config)?;
-    let partials = load_markdown_partials(&partial_files, &config)?;
-
-    // 7. テンプレートを読み込む
-    let templates = load_templates(&config.layouts)?;
-
-    // 描画前に全公開ページを収集し、ページ間で同じ記事一覧を共有する。
-    let all_posts = collect_post_metadata(&md_files)?;
-    let index = PostIndex::new(&all_posts, &config);
-    for md_path in md_files {
-        process_markdown_file(&md_path, &config, &templates, &partials, &index)?;
+    let index = PostIndex::new(&publication.posts, config);
+    previews.start_build();
+    for page in &publication.pages {
+        render_page(page, config, &templates, &partials, &index, previews)?;
     }
-
-    generate_tag_pages(&all_posts, &config, &templates, &partials)?;
+    generate_tag_pages(&publication.posts, config, &templates, &partials, previews)?;
+    xml::generate(config, &publication.posts, &index)?;
+    previews.finish_build();
 
     Ok(())
 }
 
 /// 個別の Markdown ファイルを処理する
-fn process_markdown_file(
-    md_path: &Path,
+fn render_page(
+    page: &Page,
     config: &Config,
     templates: &HashMap<String, ramhorns::Template<'static>>,
     partials: &HashMap<String, String>,
     index: &PostIndex<'_>,
+    previews: &mut images::PreviewCache,
 ) -> Result<()> {
-    // Markdown ファイルを読み込む
-    let content = read_source_file(md_path)
-        .with_context(|| format!("Failed to read markdown file: {}", md_path.display()))?;
-
-    // Frontmatter を解析
-    let (frontmatter, markdown_content) = parse_frontmatter(&content)
-        .with_context(|| format!("Failed to parse markdown file: {}", md_path.display()))?;
-
-    if frontmatter.draft {
-        return Ok(());
-    }
-
+    let frontmatter = &page.frontmatter;
     let markdown = &config.build.markdown;
-    let (html_content, headings) = if markdown.heading_anchors {
-        headings::render(&markdown_content, markdown.allow_dangerous_html)
-            .with_context(|| format!("Failed to render headings in {}", md_path.display()))?
-    } else {
-        (
-            markdown_to_html(&markdown_content, markdown.allow_dangerous_html)?,
-            Vec::new(),
-        )
-    };
-
-    // 出力パスを決定（.md → .html）
-    let html_path = md_path.with_extension("html");
-    let html_path_str = html_path.to_string_lossy().to_string();
+    let (html_content, headings) = headings::render(&page.body, markdown)
+        .with_context(|| format!("Failed to render Markdown in {}", page.source.display()))?;
+    let toc = headings::table_of_contents(&headings, markdown.toc_min_headings);
+    let page_url = config.page_url(&page.html_path);
+    let html_path_str = page.html_path.to_string_lossy();
 
     // テンプレートを検索
     let template = lookup_template(templates, &html_path_str)
@@ -876,15 +917,22 @@ fn process_markdown_file(
         .unwrap_or_default();
 
     // レンダリングコンテキストを構築
-    let page_url = markdown_page_url(&html_path);
     let has_tags = !tags.is_empty();
     let context = RenderContext {
         site_title: config.site_title.clone(),
         site_description: config.site_description.clone(),
         base_url: config.base_url.clone(),
-        canonical_url: resolve_canonical_url(&config.base_url, &page_url),
-        page_url,
         contents: html_content,
+        subtitle: match &frontmatter.subtitle {
+            TextField::Text(s) => s,
+            _ => "",
+        },
+        is_404: page_url == "/404.html",
+        canonical_url: config.canonical(&page_url),
+        page_url,
+        is_post: frontmatter.is_post.unwrap_or(false),
+        has_toc: !toc.is_empty(),
+        toc,
         title: frontmatter.title.clone(),
         description: frontmatter.description.clone(),
         author: frontmatter.author.clone(),
@@ -892,11 +940,11 @@ fn process_markdown_file(
         post_slug: frontmatter.post_slug.clone(),
         og_image: frontmatter.og_image.clone(),
         og_image_url: resolve_og_image_url(&frontmatter.og_image, &config.base_url)
-            .with_context(|| format!("Invalid og_image in {}", md_path.display()))?,
+            .with_context(|| format!("Invalid og_image in {}", page.source.display()))?,
         has_tags,
         tags,
         has_headings: !headings.is_empty(),
-        headings,
+        headings: &headings,
         index,
         partials,
     };
@@ -904,37 +952,26 @@ fn process_markdown_file(
     // テンプレートをレンダリング
     let rendered = template.render(&context);
 
-    // 出力先を決定
-    let output_path = Path::new(&config.dist).join(&html_path);
-
-    // 親ディレクトリを作成
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("Failed to create directory: {}", parent.display()))?;
-    }
-
-    // ファイルに書き込む
-    fs::write(&output_path, rendered)
-        .with_context(|| format!("Failed to write output file: {}", output_path.display()))?;
-
+    let output_path = Path::new(&config.dist).join(&page.html_path);
+    let rendered = html::enhance(rendered, &context.page_url, config, previews)
+        .with_context(|| format!("Failed to render {}", page.source.display()))?;
+    output::write(config, &output_path, rendered.as_bytes())?;
     println!("Generated: {}", output_path.display());
 
     Ok(())
 }
 
-fn post_metadata(frontmatter: FrontMatter, html_path: &Path) -> Option<PostMetadata> {
-    if frontmatter.draft {
-        return None;
+fn post_metadata(frontmatter: &FrontMatter, url: String) -> PostMetadata {
+    PostMetadata {
+        local_time: frontmatter.local_time,
+        is_post: frontmatter.is_post.unwrap_or(false),
+        title: frontmatter.title.clone(),
+        description: frontmatter.description.clone(),
+        author: frontmatter.author.clone(),
+        pub_datetime: frontmatter.pub_datetime.clone(),
+        url,
+        tags: frontmatter.tags.clone(),
     }
-    Some(PostMetadata {
-        is_post: frontmatter.is_post,
-        title: frontmatter.title,
-        description: frontmatter.description,
-        author: frontmatter.author,
-        pub_datetime: frontmatter.pub_datetime,
-        url: markdown_page_url(html_path),
-        tags: frontmatter.tags,
-    })
 }
 
 /// タグページを生成する（設定を考慮）
@@ -943,6 +980,7 @@ fn generate_tag_pages(
     config: &Config,
     templates: &HashMap<String, ramhorns::Template<'static>>,
     partials: &HashMap<String, String>,
+    previews: &mut images::PreviewCache,
 ) -> Result<()> {
     // タグページ生成が無効な場合は何もしない
     if !config.build.tags.enable {
@@ -971,11 +1009,12 @@ fn generate_tag_pages(
     for (tag_name, posts) in tag_to_posts {
         let page_url = tag_url(config, tag_name);
         let context = TagPageContext {
+            title: format!("#{tag_name}"),
+            canonical_url: config.canonical(&page_url),
+            page_url,
             site_title: config.site_title.clone(),
             site_description: config.site_description.clone(),
             base_url: config.base_url.clone(),
-            canonical_url: resolve_canonical_url(&config.base_url, &page_url),
-            page_url,
             tag_name: tag_name.to_string(),
             posts,
             partials,
@@ -1003,14 +1042,8 @@ fn generate_tag_pages(
             output_path.display()
         );
 
-        if let Some(parent) = output_path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create directory: {}", parent.display()))?;
-        }
-
-        fs::write(&output_path, rendered)
-            .with_context(|| format!("Failed to write tag page: {}", output_path.display()))?;
-
+        let rendered = html::enhance(rendered, &context.page_url, config, previews)?;
+        output::write(config, &output_path, rendered.as_bytes())?;
         println!("Generated tag page: {}", output_path.display());
     }
 
@@ -1151,16 +1184,33 @@ fn site_relative_path(root: &Path, path: &Path) -> Result<PathBuf> {
 
 fn find_markdown_sources(config: &Config) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let root = std::env::current_dir().context("Failed to get current directory")?;
-    let dist = absolute_path(&root, Path::new(&config.dist));
-    Ok(source_files(&root, Some("md"), &[dist], true)?
+    let mut files = Vec::new();
+    if let Some(roots) = &config.build.content_roots {
+        for dir in roots.iter().map(String::as_str).chain([PARTIALS_DIR]) {
+            files.extend(
+                source_files(&root.join(dir), Some("md"), &[], true)?
+                    .into_iter()
+                    .filter(|file| !file.file_name().unwrap().to_string_lossy().starts_with('.')),
+            );
+        }
+    } else {
+        let dist = absolute_path(&root, Path::new(&config.dist));
+        let mut excluded = vec![dist];
+        if matches!(config.r#static, StaticSource::Filtered { .. }) {
+            excluded.push(absolute_path(&root, Path::new(config.static_dir())));
+        }
+        files = source_files(&root, Some("md"), &excluded, true)?;
+    }
+    Ok(files
         .into_iter()
         .map(|path| path.strip_prefix(&root).unwrap().to_path_buf())
         .filter(|path| {
+            let portable = template_path_key(path);
             !config
                 .build
                 .ignore_files
                 .iter()
-                .any(|ignore| path.to_string_lossy().contains(ignore))
+                .any(|ignore| portable.contains(ignore) || path.to_string_lossy().contains(ignore))
         })
         .partition(|path| path.starts_with(PARTIALS_DIR)))
 }
@@ -1177,19 +1227,43 @@ fn publication_datetime(value: &str) -> Option<i128> {
         .map(|date| date.unix_timestamp_nanos())
 }
 
-fn collect_post_metadata(paths: &[PathBuf]) -> Result<Vec<PostMetadata>> {
-    let mut posts = Vec::new();
-    for path in paths {
-        let content = read_source_file(path)
-            .with_context(|| format!("Failed to read markdown file: {}", path.display()))?;
-        let (frontmatter, _) = parse_frontmatter(&content)
-            .with_context(|| format!("Failed to parse markdown file: {}", path.display()))?;
-        if let Some(post) = post_metadata(frontmatter, &path.with_extension("html")) {
+/// 一つのビルドでは本文と一覧を同じ原稿から作る。下書きの本文は保持しない。
+struct Page {
+    source: PathBuf,
+    html_path: PathBuf,
+    frontmatter: FrontMatter,
+    body: String,
+}
+
+struct Publication {
+    pages: Vec<Page>,
+    posts: Vec<PostMetadata>,
+}
+
+impl Publication {
+    fn read(paths: &[PathBuf], config: &Config) -> Result<Self> {
+        let mut pages = Vec::new();
+        let mut posts = Vec::new();
+        for path in paths {
+            let (frontmatter, body) = read_page(path, config)?;
+            if frontmatter.draft {
+                continue;
+            }
+            let html_path = config.page_path(path)?;
+            let post = post_metadata(&frontmatter, config.page_url(&html_path));
             posts.push((publication_datetime(&post.pub_datetime), post));
+            pages.push(Page {
+                source: path.clone(),
+                html_path,
+                frontmatter,
+                body,
+            });
         }
+        posts
+            .sort_by(|(a_date, a), (b_date, b)| b_date.cmp(a_date).then_with(|| a.url.cmp(&b.url)));
+        let posts = posts.into_iter().map(|(_, post)| post).collect();
+        Ok(Self { pages, posts })
     }
-    posts.sort_by(|(a_date, a), (b_date, b)| b_date.cmp(a_date).then_with(|| a.url.cmp(&b.url)));
-    Ok(posts.into_iter().map(|(_, post)| post).collect())
 }
 
 fn markdown_page_url(html_path: &Path) -> String {
@@ -1241,12 +1315,18 @@ fn is_public_static_path(relative: &Path) -> bool {
     })
 }
 
-fn static_source_files(directory: &Path) -> Result<Vec<PathBuf>> {
-    Ok(source_files(directory, None, &[], false)?
+fn static_source_files(directory: &Path, config: &Config) -> Result<Vec<PathBuf>> {
+    let excluded = match &config.r#static {
+        StaticSource::Directory(_) => Vec::new(),
+        StaticSource::Filtered { exclude, .. } => {
+            exclude.iter().map(|path| directory.join(path)).collect()
+        }
+    };
+    Ok(source_files(directory, None, &excluded, false)?
         .into_iter()
         .filter(|path| {
             path.strip_prefix(directory)
-                .is_ok_and(is_public_static_path)
+                .is_ok_and(|rel| is_public_static_path(rel) && !config.r#static.excluded(rel))
         })
         .collect())
 }
@@ -1262,10 +1342,13 @@ fn input_paths(
         .chain(pages)
         .map(|path| absolute_path(&root, path))
         .collect();
-    for (directory, extension) in [(&config.r#static, None), (&config.layouts, Some("html"))] {
+    if let Some(shell) = &config.build.shell {
+        paths.insert(root.join(shell));
+    }
+    for (directory, extension) in [(config.static_dir(), None), (&config.layouts, Some("html"))] {
         let directory = absolute_path(&root, Path::new(directory));
         paths.extend(if extension.is_none() {
-            static_source_files(&directory)?
+            static_source_files(&directory, config)?
         } else {
             source_files(&directory, extension, &[], false)?
         });
@@ -1281,14 +1364,24 @@ pub(crate) struct IncrementalBuilder {
     posts: Vec<PostMetadata>,
     needs_full_build: bool,
     inputs: HashSet<PathBuf>,
+    previews: images::PreviewCache,
 }
 
 impl IncrementalBuilder {
-    pub(crate) fn new(config_path: &Path) -> Result<Self> {
-        let config = load_config(config_path)?;
+    pub(crate) fn start(config_path: &Path) -> Result<Self> {
+        Self::initialize(config_path, true)
+    }
+
+    fn initialize(config_path: &Path, initial_build: bool) -> Result<Self> {
+        let mut config = load_config(config_path)?;
         let (partials, pages) = find_markdown_sources(&config)?;
         let inputs = input_paths(&config, &partials, &pages)?;
-        let posts = collect_post_metadata(&pages)?;
+        let publication = Publication::read(&pages, &config)?;
+        let mut previews = images::PreviewCache::default();
+        if initial_build {
+            output::build(&mut config, &mut previews, &partials, &publication)?;
+        }
+        let posts = publication.posts;
         let tag_outputs = tag_output_paths(&config, &posts);
         Ok(Self {
             config_path: config_path.to_path_buf(),
@@ -1297,6 +1390,7 @@ impl IncrementalBuilder {
             posts,
             needs_full_build: false,
             inputs,
+            previews,
         })
     }
 
@@ -1322,8 +1416,8 @@ impl IncrementalBuilder {
 
     fn rebuild_changed(&mut self, changed_files: &[ChangedFile]) -> Result<()> {
         let root = std::env::current_dir().context("Failed to get current directory")?;
-        let config = load_config(&self.config_path)?;
-        let static_dir = absolute_path(&root, Path::new(&config.r#static));
+        let mut config = load_config(&self.config_path)?;
+        let static_dir = absolute_path(&root, Path::new(config.static_dir()));
         let layouts_dir = absolute_path(&root, Path::new(&config.layouts));
         let dist_dir = absolute_path(&root, Path::new(&config.dist));
         // 通知のプレフィックス・祖先の別名を検証してから、共通の相対形式に揃える。
@@ -1341,15 +1435,21 @@ impl IncrementalBuilder {
         public_changes.retain(|changed| match changed {
             ChangedFile::Static(path) | ChangedFile::Deleted(path) => absolute_path(&root, path)
                 .strip_prefix(&static_dir)
-                .map(is_public_static_path)
+                .map(|part| is_public_static_path(part) && !config.r#static.excluded(part))
                 .unwrap_or(true),
+            ChangedFile::Markdown(path) => {
+                path.starts_with(PARTIALS_DIR) || config.content_path(path).is_some()
+            }
             _ => true,
         });
         let changed_files = public_changes.as_slice();
         let force_full_build = self.needs_full_build
             || self.has_missing_inputs()
             || changed_files.contains(&ChangedFile::Config);
-        let mut full_build = force_full_build;
+        if changed_files.is_empty() && !force_full_build {
+            return Ok(());
+        }
+        let mut full_build = force_full_build || config.staged();
         let (partial_files, pages) = find_markdown_sources(&config)?;
         let inputs = input_paths(&config, &partial_files, &pages)?;
 
@@ -1376,6 +1476,10 @@ impl IncrementalBuilder {
                 "Changed path is inside the output directory"
             );
             if !matches!(changed, ChangedFile::Deleted(_)) && has_symlink_component(&absolute)? {
+                full_build = true;
+                continue;
+            }
+            if config.is_shell(&relative) {
                 full_build = true;
                 continue;
             }
@@ -1457,8 +1561,9 @@ impl IncrementalBuilder {
             return Ok(());
         }
 
-        let posts = collect_post_metadata(&pages)?;
-        let tag_outputs = tag_output_paths(&config, &posts);
+        let publication = Publication::read(&pages, &config)?;
+        let posts = &publication.posts;
+        let tag_outputs = tag_output_paths(&config, posts);
         // 公開から下書きへ変わったページも、静的ファイルとの重複を含め全体を再生成する。
         let published_urls: HashSet<_> = posts.iter().map(|post| &post.url).collect();
         full_build |= self
@@ -1474,11 +1579,16 @@ impl IncrementalBuilder {
             .ne(posts.iter().filter(|post| post.is_post));
         if full_build {
             println!("[INFO] Running full rebuild...");
-            run_build(&self.config_path)?;
+            output::build(
+                &mut config,
+                &mut self.previews,
+                &partial_files,
+                &publication,
+            )?;
         } else {
-            let templates = load_templates(&config.layouts)?;
+            let templates = load_templates(&config.layouts, config.build.shell.as_deref())?;
             let partials = load_markdown_partials(&partial_files, &config)?;
-            let index = PostIndex::new(&posts, &config);
+            let index = PostIndex::new(posts, &config);
             // 全ページが一覧を参照できるため、一覧メタデータ変更時は全ページを更新する。
             let mut affected_pages: HashSet<_> = if listing_changed {
                 pages.iter().cloned().collect()
@@ -1522,14 +1632,25 @@ impl IncrementalBuilder {
                     ChangedFile::Config => unreachable!(),
                 }
             }
-            for page in affected_pages {
-                process_markdown_file(&page, &config, &templates, &partials, &index)?;
+            for page in publication
+                .pages
+                .iter()
+                .filter(|page| affected_pages.contains(&page.source))
+            {
+                render_page(
+                    page,
+                    &config,
+                    &templates,
+                    &partials,
+                    &index,
+                    &mut self.previews,
+                )?;
             }
-            generate_tag_pages(&posts, &config, &templates, &partials)?;
+            generate_tag_pages(posts, &config, &templates, &partials, &mut self.previews)?;
         }
         self.config = config;
         self.tag_outputs = tag_outputs;
-        self.posts = posts;
+        self.posts = publication.posts;
         self.inputs = inputs;
         Ok(())
     }

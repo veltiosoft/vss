@@ -24,7 +24,7 @@ use std::{
 };
 use tokio::sync::watch;
 use tower::ServiceExt;
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::subcommand_build::{self, ChangedFile, Config, IncrementalBuilder, absolute_path};
 
@@ -33,15 +33,9 @@ const RELOAD_SCRIPT_PATH: &str = "/__vss/reload.js";
 #[derive(Clone)]
 struct ServeState {
     dist: PathBuf,
+    pretty_urls: bool,
     revision: u128,
     shutting_down: bool,
-}
-
-/// ビルドを実行し、処理時間を返す
-fn run_build_with_timing(config_path: &Path) -> Result<Duration> {
-    let start = Instant::now();
-    subcommand_build::run_build(config_path)?;
-    Ok(start.elapsed())
 }
 
 /// serve コマンドのエントリポイント
@@ -75,13 +69,15 @@ pub fn run(mut args: noargs::RawArgs) -> noargs::Result<()> {
 async fn run_serve(config_path: &Path, port: u16) -> Result<()> {
     // 初回ビルド
     println!("[INFO] Running initial build...");
-    let duration = run_build_with_timing(config_path)?;
+    let start = Instant::now();
+    let builder = IncrementalBuilder::start(config_path)?;
+    let duration = start.elapsed();
     println!("[INFO] Initial build completed");
     println!("build finished in {} ms", duration.as_millis());
 
-    let builder = IncrementalBuilder::new(config_path)?;
     let (state_tx, state_rx) = watch::channel(ServeState {
         dist: PathBuf::from(&builder.config.dist),
+        pretty_urls: builder.config.pretty_urls(),
         // 一時切断中にサーバーが再起動しても、初回ビルドを識別できるようにする。
         revision: SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
         shutting_down: false,
@@ -189,7 +185,9 @@ async fn serve_file(
 ) -> Response {
     // ファイルを開く前に番号を取得し、古い HTML に新しい番号が付くのを防ぐ。
     let build = build.borrow().clone();
-    add_html_extension(&mut request);
+    if !build.pretty_urls {
+        add_html_extension(&mut request);
+    }
     let host = request.headers()[header::HOST].clone();
     let head = request.method() == Method::HEAD;
     request.headers_mut().remove(header::IF_MODIFIED_SINCE);
@@ -202,7 +200,9 @@ async fn serve_file(
         full
     });
 
-    let files = ServeDir::new(build.dist).append_index_html_on_directories(true);
+    let files = ServeDir::new(&build.dist)
+        .append_index_html_on_directories(true)
+        .not_found_service(ServeFile::new(build.dist.join("404.html")));
     let mut response = files
         .clone()
         .oneshot(request)
@@ -364,10 +364,18 @@ fn watch_files(mut builder: IncrementalBuilder, build: watch::Sender<ServeState>
                             || path.starts_with(&output_dir)
                             || path.starts_with(&served_dir)
                             || !path.starts_with(&root)
+                            || (path != config_path && !builder.config.watches(&root, &path))
                         {
                             continue;
                         }
                         has_input_event = true;
+                        // Windows はファイル作成後に親ディレクトリの更新も遅れて通知する。
+                        // 移動・作成・削除と消失した入力の検出は引き続き処理する。
+                        #[cfg(windows)]
+                        if matches!(event.kind, EventKind::Modify(ModifyKind::Any)) && path.is_dir()
+                        {
+                            continue;
+                        }
                         // macOS では rename の旧パスが同時に届くとは限らない。
                         if matches!(event.kind, EventKind::Modify(ModifyKind::Name(_))) {
                             changed_files.insert(ChangedFile::Config);
@@ -401,6 +409,7 @@ fn watch_files(mut builder: IncrementalBuilder, build: watch::Sender<ServeState>
                         output_dir = absolute_path(&root, Path::new(&builder.config.dist));
                         build.send_modify(|published| {
                             published.dist = PathBuf::from(&builder.config.dist);
+                            published.pretty_urls = builder.config.pretty_urls();
                             published.revision += 1;
                         });
                         println!("[INFO] Rebuild completed");
@@ -430,13 +439,16 @@ fn classify_changed_file(
     if path == config_path {
         return Some(ChangedFile::Config);
     }
-    if !path.starts_with(root) {
+    if !config.watches(root, path) {
         return None;
+    }
+    if config.is_shell(path.strip_prefix(root).ok()?) {
+        return Some(ChangedFile::Template(path.to_path_buf()));
     }
     if !path.exists() {
         return Some(ChangedFile::Deleted(path.to_path_buf()));
     }
-    if path.starts_with(absolute_path(root, Path::new(&config.r#static))) {
+    if path.starts_with(absolute_path(root, Path::new(config.static_dir()))) {
         return Some(ChangedFile::Static(path.to_path_buf()));
     }
     if path.starts_with(absolute_path(root, Path::new(&config.layouts))) {
@@ -476,6 +488,7 @@ mod tests {
         fs::write(root.path().join(".well-known/.env"), "PRIVATE").unwrap();
         let (build, changes) = watch::channel(ServeState {
             dist: root.path().to_path_buf(),
+            pretty_urls: false,
             revision: 42,
             shutting_down: false,
         });
@@ -532,6 +545,30 @@ mod tests {
             fs::read_to_string(root.path().join("about.html")).unwrap(),
             "About"
         );
+    }
+
+    #[tokio::test]
+    async fn serves_pretty_directories_and_custom_not_found_page() {
+        let (root, app, build) = test_app();
+        build.send_modify(|state| state.pretty_urls = true);
+        fs::create_dir(root.path().join("posts")).unwrap();
+        fs::write(root.path().join("posts/index.html"), "Posts").unwrap();
+        fs::write(root.path().join("404.html"), "Missing").unwrap();
+        let response = get(app.clone(), "/posts?foo=1", &["localhost"]).await;
+        assert!(response.status().is_redirection());
+        assert_eq!(response.headers()[header::LOCATION], "/posts/?foo=1");
+        let response = get(app.clone(), "/posts/", &["localhost"]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 2048)
+            .await
+            .unwrap();
+        assert!(body.starts_with(b"Posts\n"));
+        let response = get(app, "/missing/", &["localhost"]).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"Missing");
     }
 
     #[tokio::test]

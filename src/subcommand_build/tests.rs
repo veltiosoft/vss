@@ -10,6 +10,7 @@ static CWD: Mutex<()> = Mutex::new(());
 
 mod headings;
 mod publication;
+mod site;
 
 #[test]
 fn site_relative_paths_accept_canonical_prefixes_and_missing_files() {
@@ -67,7 +68,7 @@ fn template_lookups_use_portable_nested_paths() {
     );
 
     let _site = Site::new();
-    let loaded = load_templates("layouts").unwrap();
+    let loaded = load_templates("layouts", None).unwrap();
     assert!(loaded.contains_key("tags/default.html"));
     assert_eq!(
         determine_template_key(
@@ -375,7 +376,7 @@ impl Site {
     }
 
     fn builder(&self) -> IncrementalBuilder {
-        IncrementalBuilder::new(Path::new("./vss.toml")).unwrap()
+        IncrementalBuilder::initialize(Path::new("./vss.toml"), false).unwrap()
     }
 }
 

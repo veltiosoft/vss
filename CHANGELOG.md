@@ -11,6 +11,22 @@
 
 ## main
 
+- [ADD] `build.content_roots` で Markdown の探索範囲を限定し、`static.exclude` で静的ファイルのコピー対象から指定パスを除外できるようにする
+- [ADD] `build.pretty_urls` でディレクトリ形式の URL を生成し、`build.protect_dist` で既存の出力先を保護できるようにする
+- [ADD] 通常ページとタグページで共通の HTML を使う `build.shell`、ルートの 404 ページを識別する `is_404`、記事の既定値、新着記事一覧を追加する
+- [ADD] `build.markdown.reserved_ids` でレイアウト用の ID を予約し、`toc_min_headings` でレベル 2 の見出し数に応じた目次を表示できるようにする
+  - `heading_anchors` と `headings` は従来どおり使える。既定の Markdown 変換を維持してレベル 2〜6 に ID を補う場合は `heading_ids` を使う。
+- [ADD] ナビゲーションの現在位置、表の見出しと長い文字列の折り返しを設定できるようにする
+- [ADD] 公開記事の Atom フィード、タグ別フィード、サイトマップを生成できるようにする
+- [ADD] ローカルの JPEG と PNG からプレビューを生成し、元画像へのリンクと表示寸法を付けられるようにする
+- [UPDATE] `vss serve` でディレクトリ形式の URL と `404.html` の配信に対応する
+- [FIX] Windows で `build.ignore_files` に `/` 区切りのパスを指定したときも除外し、ファイル作成後の親ディレクトリの更新通知による二重ビルドを防ぐ
+
+### misc
+
+- [UPDATE] サイト移行時の検証手順をクックブックと同梱スキルに追加する
+- [UPDATE] HTML 処理に使う MPL-2.0 の依存クレートのソース入手先を配布物に記載する
+
 ## v2026.12.0
 
 - [ADD] 通常ページとタグページのテンプレートに `page_url` と `canonical_url` を追加する

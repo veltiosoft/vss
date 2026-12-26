@@ -24,7 +24,7 @@ fn post(path: &str, title: &str, date: &str, extra: &str) {
 fn draft_and_is_post_require_booleans_and_default_to_false() {
     let (frontmatter, _) = parse_frontmatter("# Plain").unwrap();
     assert!(!frontmatter.draft);
-    assert!(!frontmatter.is_post);
+    assert_eq!(frontmatter.is_post, None);
     for key in ["draft", "is_post"] {
         for value in ["true", "false"] {
             assert!(parse_frontmatter(&format!("---\n{key}: {value}\n---\nBody")).is_ok());

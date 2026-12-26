@@ -88,7 +88,7 @@ skills. See `vss skill install --help` for command-line usage.
 
 ## Input files
 
-Markdown discovery skips directories whose names start with `.`, at any depth
+By default, Markdown discovery skips directories whose names start with `.`, at any depth
 below the site root. This applies to pages and Markdown partials, so files inside
 `.claude/`, `.github/`, or `posts/.drafts/` are not rendered or included in tag
 pages. The site root itself and dot-prefixed Markdown filenames are still allowed.
@@ -121,8 +121,8 @@ is provided. Static files are copied independently; do not put private content i
 `static/`.
 
 Set `is_post: true` to include a published page in the `posts` list available to
-ordinary page templates. Both flags default to `false` and require YAML booleans;
-quoted strings, numbers, and `null` are errors. Tagless articles are included. Each `posts` entry provides `title`,
+ordinary page templates. Without a posts directory both flags default to `false`. They require YAML booleans.
+Quoted strings, numbers, and `null` are errors. Tagless articles are included. Each `posts` entry provides `title`,
 `description`, `author`, `pub_datetime`, `url`, and `tags`.
 `all_tags` provides the selected articles' tag names, URLs, and article counts.
 
@@ -135,8 +135,8 @@ Create ordinary Markdown pages and matching templates for these indexes, for
 example `posts/index.md` and `layouts/posts/index.html`. No additional output
 paths are generated automatically. Articles are sorted by `pub_datetime`
 (RFC 3339 or `YYYY-MM-DD`) descending, then URL ascending; missing or invalid
-dates sort last. Date-only values use UTC midnight. The `date` field used by
-other generators is not automatically mapped to `pub_datetime`.
+dates sort last. Date-only values use UTC midnight. The optional posts directory setting below
+enables a fallback from `pub_datetime` to `date`.
 
 Existing tag pages retain tagged ordinary pages regardless of `is_post`, and use
 the same date ordering. Changes to article metadata update the rendered indexes
@@ -147,7 +147,7 @@ when `vss serve` rebuilds the site.
 Regular page and tag-page templates receive two top-level values:
 
 - `page_url` is the current page's path from the site root, without the path
-  prefix from `base_url`. Path segments are percent-encoded. Regular pages keep
+  prefix from `base_url`. Path segments are percent-encoded. By default, regular pages keep
   their generated filenames: `index.md` uses `/index.html` and
   `posts/hello/index.md` uses `/posts/hello/index.html`. Tag pages follow
   `build.tags.url_pattern`, so a default tag URL is `/tags/news/`.
@@ -159,8 +159,8 @@ Regular page and tag-page templates receive two top-level values:
   missing or does not meet these requirements, `canonical_url` is empty and
   `page_url` is still available.
 
+With `build.pretty_urls = true`, `page_url` and `canonical_url` use the directory URL for each `index.html`. The root `404.html` keeps its filename.
 The `url` inside `{{#posts}}` still points to the listed article.
-Neither new value changes output paths or existing links.
 
 To emit a canonical link, add the same snippet inside `<head>` in
 `layouts/default.html` and `layouts/tags/default.html` (or your configured tag
@@ -227,6 +227,164 @@ previously linked as `#user-content-fn-note` becomes `#fn-note`. References and
 return links within the page use the new IDs; external links to the old IDs
 must be updated if you enable the setting.
 
+## Building an existing blog
+
+All the settings below are optional. The sample assumes that both content
+directories already exist. It uses one shared shell and keeps directory URLs.
+
+```toml
+site_title = "Field notes"
+base_url = "https://example.org"
+static = { directory = "public", exclude = ["models", "studies"] }
+
+[build]
+content_roots = ["src/content", "pages"]
+pretty_urls = true
+shell = "shell.html"
+protect_dist = true
+sitemap = true
+
+[build.posts]
+directory = "posts"
+author = "Editor"
+recent = 5
+
+[build.markdown]
+heading_ids = true
+reserved_ids = ["main", "toc"]
+toc_min_headings = 3
+
+[build.feed]
+enable = true
+title = "Field notes"
+by_tag = true
+
+[build.images]
+enable = true
+preview_width = 640
+display_width = 320
+list_width = 240
+media = "(min-width: 768px)"
+
+[build.html]
+mark_current = true
+table_scopes = true
+wrap_long_lines = true
+```
+
+### Inputs and public URLs
+
+Without `content_roots`, vss searches the site root. To isolate a site you can
+keep it in its own directory, put drafts in dot-directories, or exclude paths
+with `build.ignore_files` (substring matches on site-relative paths).
+Use a nonempty `content_roots` list to publish only the Markdown below those
+directories. They must exist and be disjoint from each other, `static`,
+`layouts`, `partials` and `dist`. Explicit roots skip dot-prefixed files and
+directories. Root-level Markdown partials remain available separately.
+
+The string setting `static = "public"` still works. The table form also accepts
+a list of paths relative to the static directory. Excluding `models` skips that
+subtree and keeps `models-new` and `sub/models`. The table form excludes the
+static tree from page discovery. Use normal relative paths with `/` separators.
+
+Each content root maps to the site root. With the example above, vss produces
+the following files and URLs.
+
+| Source | Output under dist | URL |
+| --- | --- | --- |
+| `pages/index.md` | `index.html` | `/` |
+| `pages/posts/index.md` | `posts/index.html` | `/posts/` |
+| `src/content/posts/one.md` | `posts/one/index.html` | `/posts/one/` |
+| `pages/404.md` | `404.html` | `/404.html` |
+
+By default, `posts/one.md` produces `posts/one.html`. With `pretty_urls`, vss
+also shortens root-relative links ending in `/index.html` and keeps query
+strings and fragments. Layout lookup uses the output path. `post_slug` does
+not change the output path. Configure your host to serve directory indexes
+and check how it handles trailing slashes and missing pages.
+
+Content roots, pretty URLs, feeds, sitemaps, image previews or `protect_dist`
+enable staged builds. vss renders a fresh tree next to `dist`, rejects output
+collisions and replaces the old tree only after rendering succeeds.
+`protect_dist` refuses to replace a nonempty directory without the vss
+`.gitignore` marker. The development server regenerates this tree on input
+changes and reuses unchanged image previews in memory.
+
+### Shell and page data
+
+With `build.shell`, put exactly one `{{{body}}}` in the shared HTML file.
+vss inserts each layout there before compiling the template, including the
+tag layout. In `shell.html` you can use the following markup.
+
+```html
+<!doctype html>
+<html><head>
+<title>{{title}} | {{site_title}}</title>
+{{^is_404}}{{#canonical_url}}<link rel="canonical" href="{{canonical_url}}">{{/canonical_url}}{{/is_404}}
+<link rel="alternate" type="application/atom+xml" href="/feed.xml">
+</head><body><main>{{{body}}}</main></body></html>
+```
+
+Both page types expose `page_url` and `canonical_url` as described above.
+`canonical_url` is also available on the root 404 page. The example uses
+`is_404` to omit the canonical link there. Tag titles are prefixed with `#`.
+Ordinary pages also expose `subtitle` and
+`is_post`. A page in the configured posts directory defaults to an article,
+except for its own `index.md`. An explicit Boolean `is_post` takes precedence.
+Use `{{#recent_posts}}…{{/recent_posts}}` on ordinary pages to list the first
+`recent` posts (zero by default).
+
+To add a table of contents to `layouts/default.html`, use the following fragment.
+
+```html
+<article>
+  <h1 id="main">{{title}}</h1>
+  {{#is_post}}{{#has_toc}}
+    <ol id="toc">{{#toc}}<li><a href="#{{id}}">{{text}}</a></li>{{/toc}}</ol>
+  {{/has_toc}}{{/is_post}}
+  {{{contents}}}
+</article>
+```
+
+To keep the default Markdown renderer, `heading_ids` adds IDs to the rendered
+`h2` through `h6` elements, preserving existing IDs. For the full Markdown
+heading list, use `heading_anchors` as described above. It takes precedence
+when both options are enabled. Both modes respect IDs listed in `reserved_ids`.
+
+A positive `toc_min_headings` enables heading IDs and makes `toc` available
+when the number of level 2 headings reaches that threshold. Each `toc` entry
+uses the ID and text from the corresponding heading. The default of zero
+disables `toc`. The threshold never filters the full `headings` list.
+
+The `build.html` options mark matching navigation links with `aria-current`,
+supply missing table header scopes, and allow line breaks in long code,
+link and heading text. These options are off by default.
+
+### Atom, sitemap and images
+
+Feeds and sitemaps require an absolute HTTP(S) `base_url` without credentials,
+a query or a fragment. Their URLs retain its path prefix. The sitemap contains
+all published Markdown pages and generated tag pages except `/404.html`.
+Atom also requires `build.posts.author` as the feed author and fallback article
+author. An explicit article author takes precedence. The feed at `/feed.xml`
+lists published articles. With tag pages enabled, `by_tag` also generates
+`/feeds/tags/<tag>.xml` for each tag in `all_tags`.
+
+When a posts directory is configured, a missing `pub_datetime` on an article
+falls back to `date`. Use RFC 3339, `YYYY-MM-DD` or a local `YYYY-MM-DD HH:mm`
+in `date`. Only the calendar day of a local time is published at midnight UTC.
+The time breaks ties in the Atom feed. A missing or invalid article date
+fails feed generation. An empty feed uses the Unix epoch.
+
+Image previews require local root-relative URLs. vss keeps original files,
+applies EXIF orientation and writes JPEG or PNG previews under `previews/`
+without upscaling. It preserves existing links and wraps unlinked images
+in links to their originals. The fallback image uses `display_width`, or
+`list_width` directly inside a list item. The `media` query selects the wider
+source. Set both dimensions on a template image to skip resizing it.
+The decoder limits input size to 64 MiB, each dimension to 32,768 pixels
+and its allocation budget to 256 MiB.
+
 ## Portable tag names
 
 Tags with filenames that are unsafe on Windows are excluded from rendered tag
@@ -246,7 +404,9 @@ Safe tags keep their existing URL encoding and output paths: `C++` uses
 
 The development server accepts only `localhost` and `127.0.0.1` Host headers
 (with an optional port). It does not serve hidden paths, except public files
-under the root `.well-known/` directory.
+under the root `.well-known/` directory. It serves a generated `404.html` with
+HTTP status 404 for missing pages. With pretty URLs it redirects directory
+requests to their trailing-slash URL.
 
 ## Markdown partials
 
