@@ -11,6 +11,8 @@
 
 ## main
 
+## v2026.12.1
+
 - [ADD] `build.content_roots` で Markdown の探索範囲を限定し、`static.exclude` で静的ファイルのコピー対象から指定パスを除外できるようにする
 - [ADD] `build.pretty_urls` でディレクトリ形式の URL を生成し、`build.protect_dist` で既存の出力先を保護できるようにする
 - [ADD] 通常ページとタグページで共通の HTML を使う `build.shell`、ルートの 404 ページを識別する `is_404`、記事の既定値、新着記事一覧を追加する
